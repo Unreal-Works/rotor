@@ -1,6 +1,6 @@
 {
   "name": "@antivivi/rotor",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "publishConfig": {
     "access": "public",
     "provenance": true

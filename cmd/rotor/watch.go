@@ -74,9 +74,10 @@ func (s *watchStats) record(d time.Duration) {
 // editor junk files are ignored, so the walk stays proportional to the
 // project's own sources.
 type treeWatcher struct {
-	root     string
-	skipDirs []string      // absolute dirs pruned from the walk (out/, include/)
-	walkCost time.Duration // last snapshot duration; drives the adaptive interval
+	root      string
+	skipDirs  []string      // absolute dirs pruned from the walk (out/, include/)
+	skipFiles []string      // absolute files pruned from the walk (custom tsBuildInfoFile)
+	walkCost  time.Duration // last snapshot duration; drives the adaptive interval
 }
 
 func newTreeWatcher(root string, skipDirs ...string) *treeWatcher {
@@ -90,6 +91,15 @@ func (w *treeWatcher) setSkipDirs(dirs ...string) {
 	for _, d := range dirs {
 		if d != "" {
 			w.skipDirs = append(w.skipDirs, filepath.Clean(d))
+		}
+	}
+}
+
+func (w *treeWatcher) setSkipFiles(files ...string) {
+	w.skipFiles = w.skipFiles[:0]
+	for _, f := range files {
+		if f != "" {
+			w.skipFiles = append(w.skipFiles, filepath.Clean(f))
 		}
 	}
 }
@@ -117,17 +127,7 @@ func (w *treeWatcher) walk(dir string, stamps map[string]fileStamp) {
 			w.walk(path, stamps)
 			continue
 		}
-		if isJunkFile(name) {
-			continue
-		}
-		// rotor's own generated companions are refreshed by the build itself;
-		// watching them would turn the first auto-write into a spurious
-		// rebuild (and a user edit is overwritten on the next pass anyway). The
-		// legacy per-macro names are still ignored for upgraded projects.
-		if strings.EqualFold(name, compile.RotorTypesFileName) ||
-			strings.EqualFold(name, compile.EnvDeclFileName) ||
-			strings.EqualFold(name, compile.AssetDeclFileName) ||
-			strings.EqualFold(name, compile.MacroDeclFileName) {
+		if isJunkFile(name) || isBuildArtifactFile(name) || w.isSkipFile(path) {
 			continue
 		}
 		// entry.Info() reuses the metadata the directory enumeration already
@@ -144,6 +144,15 @@ func (w *treeWatcher) walk(dir string, stamps map[string]fileStamp) {
 func (w *treeWatcher) isSkipDir(path string) bool {
 	for _, d := range w.skipDirs {
 		if strings.EqualFold(path, d) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *treeWatcher) isSkipFile(path string) bool {
+	for _, f := range w.skipFiles {
+		if strings.EqualFold(path, f) {
 			return true
 		}
 	}
@@ -183,6 +192,21 @@ func isJunkFile(name string) bool {
 		return true
 	}
 	return false
+}
+
+// isBuildArtifactFile reports whether a basename is a generated companion or
+// compiler/transformer cache file written by the build itself. Watching these
+// would turn auto-writes (including async plugin flushes like Flamework's
+// flamework.build) into spurious or endless rebuild loops.
+func isBuildArtifactFile(name string) bool {
+	if strings.EqualFold(name, compile.RotorTypesFileName) ||
+		strings.EqualFold(name, compile.EnvDeclFileName) ||
+		strings.EqualFold(name, compile.AssetDeclFileName) ||
+		strings.EqualFold(name, compile.MacroDeclFileName) ||
+		strings.EqualFold(name, "flamework.build") {
+		return true
+	}
+	return strings.HasSuffix(strings.ToLower(name), ".tsbuildinfo")
 }
 
 // diffStamps returns every path whose stamp differs between two snapshots
@@ -288,7 +312,10 @@ func runBuildWatch(dir, tsConfigPath string, opts projectOptions, wopts watchOpt
 	}
 
 	w := newTreeWatcher(dir)
-	w.setSkipDirs(guessedOutputDir(dir, nil), watchIncludeDir(dir, opts))
+	outDir := resolveOutDir(dir, tsConfigPath)
+	buildInfoPath := ""
+	includeDir := watchIncludeDir(dir, opts)
+	w.setSkipDirs(outDir, includeDir)
 
 	// The baseline snapshot is taken BEFORE the build, so a file saved while
 	// the build runs still differs from the baseline on the next tick instead
@@ -298,11 +325,7 @@ func runBuildWatch(dir, tsConfigPath string, opts projectOptions, wopts watchOpt
 	result, diags, elapsed, err := runBuildOnce(dir, tsConfigPath, opts)
 	stats.record(elapsed)
 	reportBuildPass(u, result, diags, elapsed, err, stats)
-	// The build reveals the real output dir (it may not be out/); prune the
-	// baseline to match the refreshed skip set, or the now-unwalked entries
-	// would read as deletions and trigger a spurious rebuild.
-	w.setSkipDirs(guessedOutputDir(dir, result), watchIncludeDir(dir, opts))
-	pruneStamps(baseline, w.skipDirs)
+	outDir, buildInfoPath = syncPostBuildWatchState(w, baseline, dir, outDir, includeDir, buildInfoPath, result)
 
 	for {
 		time.Sleep(w.interval())
@@ -321,8 +344,52 @@ func runBuildWatch(dir, tsConfigPath string, opts projectOptions, wopts watchOpt
 		result, diags, elapsed, err = runBuildOnce(dir, tsConfigPath, opts)
 		stats.record(elapsed)
 		reportBuildPass(u, result, diags, elapsed, err, stats)
-		w.setSkipDirs(guessedOutputDir(dir, result), watchIncludeDir(dir, opts))
-		pruneStamps(baseline, w.skipDirs)
+		outDir, buildInfoPath = syncPostBuildWatchState(w, baseline, dir, outDir, includeDir, buildInfoPath, result)
+	}
+}
+
+// syncPostBuildWatchState updates the watcher's pruned output/build-info paths
+// from a completed build pass, prunes newly skipped paths from baseline so they
+// don't register as deletions, and absorbs self-written rotor-lock.json updates
+// without swallowing mid-build edits to source files.
+func syncPostBuildWatchState(
+	w *treeWatcher,
+	baseline map[string]fileStamp,
+	dir, outDir, includeDir, buildInfoPath string,
+	result *compile.BuildResult,
+) (string, string) {
+	if result != nil {
+		if result.OutputDir != "" {
+			outDir = result.OutputDir
+		} else if len(result.Outputs) > 0 {
+			outDir = guessedOutputDir(dir, result)
+		}
+		if result.BuildInfoPath != "" {
+			buildInfoPath = result.BuildInfoPath
+		}
+		if result.WroteLockfile {
+			lockPath := filepath.Join(dir, assets.LockfileName)
+			if st := stat(lockPath); st.exists {
+				baseline[lockPath] = st
+			}
+		}
+	}
+	w.setSkipDirs(outDir, includeDir)
+	w.setSkipFiles(buildInfoPath)
+	pruneStamps(baseline, w.skipDirs)
+	pruneStampFiles(baseline, w.skipFiles)
+	return outDir, buildInfoPath
+}
+
+// pruneStampFiles drops snapshot entries matching any skipped file path.
+func pruneStampFiles(stamps map[string]fileStamp, skipFiles []string) {
+	for path := range stamps {
+		for _, f := range skipFiles {
+			if strings.EqualFold(path, f) {
+				delete(stamps, path)
+				break
+			}
+		}
 	}
 }
 

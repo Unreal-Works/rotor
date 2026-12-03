@@ -27,9 +27,10 @@ const assetsLockfileName = assets.LockfileName
 // disk this pass (mirroring compileFiles.ts' emittedFiles and excluding copied
 // passthrough files).
 type BuildResult struct {
-	Outputs      map[string]string
-	EmittedFiles []string
-	OutputDir    string
+	Outputs       map[string]string
+	EmittedFiles  []string
+	OutputDir     string
+	BuildInfoPath string
 
 	// UsesEnvMacro reports whether any project source file references the
 	// rotor $env macro (cheap text scan over the already-loaded sources).
@@ -114,16 +115,26 @@ func BuildProjectWithOptions(projectDir string, opts ProjectOptions) (*BuildResu
 	}
 	program, selectedFiles, diags, err = prepareProjectProgramForCompile(dir, program, selectedFiles)
 	if err != nil {
-		return nil, diags, err
+		return &BuildResult{
+			OutputDir:     pathTranslator.OutDir,
+			BuildInfoPath: pathTranslator.BuildInfoOutputPath,
+		}, diags, err
 	}
 
 	pctx, diags, err := newProjectContext(dir, program, opts)
 	if err != nil {
-		return nil, diags, err
+		return &BuildResult{
+			OutputDir:     pathTranslator.OutDir,
+			BuildInfoPath: pathTranslator.BuildInfoOutputPath,
+		}, diags, err
 	}
 	outputs, infos, err := compileProjectSourceFiles(dir, program, pctx, selectedFiles, opts)
 	if err != nil {
-		return &BuildResult{Diagnostics: infos}, diagnosticInfoMessages(infos), err
+		return &BuildResult{
+			OutputDir:     pathTranslator.OutDir,
+			BuildInfoPath: pathTranslator.BuildInfoOutputPath,
+			Diagnostics:   infos,
+		}, diagnosticInfoMessages(infos), err
 	}
 
 	// rotor extension: --minify post-processes each compiled Luau source through
@@ -206,6 +217,7 @@ func BuildProjectWithOptions(projectDir string, opts ProjectOptions) (*BuildResu
 		Outputs:         outputs,
 		EmittedFiles:    emittedFiles,
 		OutputDir:       pathTranslator.OutDir,
+		BuildInfoPath:   pathTranslator.BuildInfoOutputPath,
 		UsesEnvMacro:    usesEnvMacro,
 		UsesAssetMacro:  usesAssetMacro,
 		UsesMacros:      usesMacros,

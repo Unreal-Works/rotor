@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"rotor/internal/assets"
 	"rotor/internal/compile"
 )
 
@@ -307,5 +308,112 @@ func TestWatchStatsRecordCapsHistory(t *testing.T) {
 	}
 	if s.history[len(s.history)-1] != time.Duration(watchHistoryLen+4)*time.Millisecond {
 		t.Errorf("history tail = %v, want most recent build", s.history[len(s.history)-1])
+	}
+}
+
+func TestIsBuildArtifactFile(t *testing.T) {
+	for name, want := range map[string]bool{
+		"flamework.build":      true,
+		"Flamework.Build":      true,
+		"tsconfig.tsbuildinfo": true,
+		"cache.TSBUILDINFO":    true,
+		"rotor.d.ts":           true,
+		"rotor-env.d.ts":       true,
+		"rotor-asset.d.ts":     true,
+		"rotor-macros.d.ts":    true,
+		"flamework.json":       false,
+		"tsconfig.json":        false,
+		"main.ts":              false,
+		"build.ts":             false,
+	} {
+		if got := isBuildArtifactFile(name); got != want {
+			t.Errorf("isBuildArtifactFile(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// TestTreeWatcherIgnoresBuildArtifacts verifies that writing Flamework's
+// flamework.build cache or TypeScript *.tsbuildinfo files (even outside out/)
+// never triggers a watch rebuild.
+func TestTreeWatcherIgnoresBuildArtifacts(t *testing.T) {
+	root := t.TempDir()
+	srcFile := filepath.Join(root, "src", "main.ts")
+	writeTestFile(t, srcFile, "export {};\n")
+
+	w := newTreeWatcher(root, filepath.Join(root, "out"), filepath.Join(root, "include"))
+	before := w.snapshot()
+
+	// Simulate Flamework writing flamework.build asynchronously and tsc/rotor
+	// writing a root-level tsbuildinfo cache.
+	writeTestFile(t, filepath.Join(root, "flamework.build"), `{"version":1}`+"\n")
+	writeTestFile(t, filepath.Join(root, "tsconfig.tsbuildinfo"), `{}`+"\n")
+
+	if changed := diffStamps(before, w.snapshot()); len(changed) != 0 {
+		t.Fatalf("expected no changes from build artifacts, got %v", changed)
+	}
+
+	// Overwriting flamework.build again (as Flamework does on every compile
+	// pass, including failing compiles) must still produce zero diffs.
+	writeTestFile(t, filepath.Join(root, "flamework.build"), `{"version":1,"salt":"abc"}`+"\n")
+	if changed := diffStamps(before, w.snapshot()); len(changed) != 0 {
+		t.Fatalf("expected no changes after rewriting flamework.build, got %v", changed)
+	}
+}
+
+// TestSyncPostBuildWatchStatePreservesCustomOutDirAndBuildInfo verifies that
+// failed builds keep the resolved outDir, custom BuildInfoPath files are
+// pruned without reading as deletions, and WroteLockfile absorbs self-writes
+// while mid-build edits to source files are still detected.
+func TestSyncPostBuildWatchStatePreservesCustomOutDirAndBuildInfo(t *testing.T) {
+	root := t.TempDir()
+	srcFile := filepath.Join(root, "src", "main.ts")
+	distDir := filepath.Join(root, "dist")
+	includeDir := filepath.Join(root, "include")
+	customBuildInfo := filepath.Join(root, "custom.buildcache")
+	lockFile := filepath.Join(root, assets.LockfileName)
+
+	writeTestFile(t, srcFile, "export const a = 1;\n")
+	writeTestFile(t, filepath.Join(distDir, "data.json"), "{}\n")
+	writeTestFile(t, customBuildInfo, "{}\n")
+
+	w := newTreeWatcher(root, distDir, includeDir)
+	baseline := w.snapshot()
+
+	// Simulate a build that reports custom BuildInfoPath and rewrites
+	// rotor-lock.json, while a user edits src/main.ts mid-build.
+	writeTestFile(t, customBuildInfo, `{"updated":true}`+"\n")
+	writeTestFile(t, lockFile, `{"assets":{}}`+"\n")
+	writeTestFile(t, srcFile, "export const a = 2;\n")
+
+	outDir, buildInfoPath := syncPostBuildWatchState(w, baseline, root, distDir, includeDir, "", &compile.BuildResult{
+		OutputDir:     distDir,
+		BuildInfoPath: customBuildInfo,
+		WroteLockfile: true,
+	})
+	if outDir != distDir {
+		t.Fatalf("outDir = %q, want %q", outDir, distDir)
+	}
+	if buildInfoPath != customBuildInfo {
+		t.Fatalf("buildInfoPath = %q, want %q", buildInfoPath, customBuildInfo)
+	}
+
+	// Only the mid-build source edit should be reported — neither
+	// custom.buildcache nor the self-written rotor-lock.json.
+	changed := diffStamps(baseline, w.snapshot())
+	if !reflect.DeepEqual(changed, []string{srcFile}) {
+		t.Fatalf("changed = %v, want [%s]", changed, srcFile)
+	}
+
+	// A subsequent failed build with nil result must keep skipping distDir and
+	// customBuildInfo instead of reverting to out/.
+	outDir, buildInfoPath = syncPostBuildWatchState(w, baseline, root, outDir, includeDir, buildInfoPath, nil)
+	if outDir != distDir || buildInfoPath != customBuildInfo {
+		t.Fatalf("after nil result: outDir=%q buildInfoPath=%q, want %q and %q", outDir, buildInfoPath, distDir, customBuildInfo)
+	}
+	writeTestFile(t, filepath.Join(distDir, "data.json"), `{"rewritten":true}`+"\n")
+	writeTestFile(t, customBuildInfo, `{"rewritten":true}`+"\n")
+	changed = diffStamps(baseline, w.snapshot())
+	if !reflect.DeepEqual(changed, []string{srcFile}) {
+		t.Fatalf("after failed build: changed = %v, want only [%s]", changed, srcFile)
 	}
 }

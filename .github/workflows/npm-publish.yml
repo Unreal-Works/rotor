@@ -1,12 +1,11 @@
 name: npm-publish
 
-# Publishes the @rotor-rbx/rotor npm package (the binary-downloading shim,
+# Publishes the @antivivi/rotor npm package (the binary-downloading shim,
 # not the Go sources — see package.json "files"). Triggers on v* tag pushes
 # (NOT on release-published: GoReleaser creates releases with GITHUB_TOKEN,
 # and token-created events never trigger workflows) or manually via
-# workflow_dispatch. The NPM_TOKEN secret (npm granular automation token
-# with publish rights + 2FA bypass) lives in the `release` environment,
-# which the job binds below.
+# workflow_dispatch. Uses npm OIDC Trusted Publishing (requires npm >= 11.5.1,
+# id-token: write, and no registry-url / empty NODE_AUTH_TOKEN in .npmrc).
 on:
   push:
     tags:
@@ -15,7 +14,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write # npm provenance
+  id-token: write # npm OIDC trusted publishing + provenance
 
 jobs:
   publish:
@@ -29,8 +28,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
+          node-version: 26
 
       - name: Verify package version matches the tag
         if: github.ref_type == 'tag'
@@ -46,5 +44,3 @@ jobs:
 
       - name: Publish
         run: npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

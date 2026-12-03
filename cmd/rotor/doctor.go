@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -145,8 +146,7 @@ func runDoctor(path string) ([]doctorCheck, string) {
 
 	if len(transforms) > 0 {
 		if hasNodeModules {
-			checks = append(checks, packageCheck(nodeModules, "typescript", doctorFail,
-				"transformer plugins resolve the project's own typescript package; npm install -D typescript"))
+			checks = append(checks, doctorTypeScriptCheck(nodeModules))
 		}
 		for _, name := range transforms {
 			if dirExists(filepath.Join(nodeModules, filepath.FromSlash(name))) {
@@ -259,6 +259,54 @@ func cloudChecks(dir string) []doctorCheck {
 		})
 	}
 	return checks
+}
+
+// doctorTypeScriptCheck verifies that a JS compiler-API-capable TypeScript
+// package is available for transformer plugins. TypeScript 7+ is a native Go
+// binary whose root export has no JS compiler API, so plugin projects using
+// TS 7+ need @typescript/typescript6 (or a 5.x/6.x install).
+func doctorTypeScriptCheck(nodeModules string) doctorCheck {
+	version, ok := readPackageVersion(nodeModules, "typescript")
+	if !ok {
+		if ts6Version, ok := readPackageVersion(nodeModules, "@typescript/typescript6"); ok {
+			return doctorCheck{status: doctorOK, label: "typescript", detail: "@typescript/typescript6 v" + ts6Version}
+		}
+		return doctorCheck{
+			status: doctorFail,
+			label:  "typescript",
+			detail: "not installed",
+			hint:   "transformer plugins resolve the project's own typescript package; npm install -D typescript",
+		}
+	}
+	if majorVersion(version) >= 7 {
+		if ts6Version, ok := readPackageVersion(nodeModules, "@typescript/typescript6"); ok {
+			return doctorCheck{
+				status: doctorOK,
+				label:  "typescript",
+				detail: "v" + version + " (plugins via @typescript/typescript6 v" + ts6Version + ")",
+			}
+		}
+		return doctorCheck{
+			status: doctorFail,
+			label:  "typescript",
+			detail: "v" + version + " (no JS compiler API)",
+			hint:   "TypeScript 7+ does not expose the JS compiler API for transformer plugins; npm install -D @typescript/typescript6 (or pin typescript@~5.5.3)",
+		}
+	}
+	return doctorCheck{status: doctorOK, label: "typescript", detail: "v" + version}
+}
+
+func majorVersion(v string) int {
+	v = strings.TrimPrefix(v, "v")
+	dot := strings.IndexByte(v, '.')
+	if dot >= 0 {
+		v = v[:dot]
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // packageCheck reports an installed package's version, or missStatus + hint

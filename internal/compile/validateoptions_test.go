@@ -125,9 +125,15 @@ func TestValidateCompilerOptions(t *testing.T) {
 			want:      []string{`"noLib" must be true`},
 		},
 		{
-			name:      "strict missing",
-			overrides: map[string]string{"strict": ""},
+			name:      "strict false",
+			overrides: map[string]string{"strict": `		"strict": false,`},
 			want:      []string{`"strict" must be true`},
+		},
+		{
+			// TS7 defaults strict to true when omitted.
+			name:      "strict missing (TS7 default)",
+			overrides: map[string]string{"strict": ""},
+			want:      nil,
 		},
 		{
 			name:      "module esnext",
@@ -140,16 +146,21 @@ func TestValidateCompilerOptions(t *testing.T) {
 			want:      []string{`"moduleDetection" must be "force"`},
 		},
 		{
-			// The sanitizer rewrites "Node" to "bundler" for tsgo, so this
-			// check must read the RAW config: an actual "bundler" errors...
-			name:      "moduleResolution bundler",
+			// TS7 removed Node/node10 and uses bundler (or omitted, which
+			// defaults to bundler for module=commonjs).
+			name:      "moduleResolution bundler (TS7)",
 			overrides: map[string]string{"moduleResolution": `		"moduleResolution": "bundler",`},
-			want:      []string{`"moduleResolution" must be "Node"`},
+			want:      nil,
 		},
 		{
-			name:      "moduleResolution missing",
+			name:      "moduleResolution missing (TS7 default)",
 			overrides: map[string]string{"moduleResolution": ""},
-			want:      []string{`"moduleResolution" must be "Node"`},
+			want:      nil,
+		},
+		{
+			name:      "moduleResolution node16 rejected",
+			overrides: map[string]string{"moduleResolution": `		"moduleResolution": "node16",`},
+			want:      []string{`"moduleResolution" must be "Node" or "bundler"`},
 		},
 		{
 			// ...while the case-insensitive node10 spelling stays valid.
@@ -158,8 +169,14 @@ func TestValidateCompilerOptions(t *testing.T) {
 			want:      nil,
 		},
 		{
-			name:      "allowSyntheticDefaultImports missing",
+			// TS7 always enables allowSyntheticDefaultImports when omitted.
+			name:      "allowSyntheticDefaultImports missing (TS7 default)",
 			overrides: map[string]string{"allowSyntheticDefaultImports": ""},
+			want:      nil,
+		},
+		{
+			name:      "allowSyntheticDefaultImports false",
+			overrides: map[string]string{"allowSyntheticDefaultImports": `		"allowSyntheticDefaultImports": false,`},
 			want:      []string{`"allowSyntheticDefaultImports" must be true`},
 		},
 		{
@@ -200,6 +217,25 @@ func TestValidateCompilerOptions(t *testing.T) {
 			want:      nil,
 		},
 		{
+			// TS7 wildcard "*" auto-includes all packages under typeRoots.
+			name:      "types wildcard star (TS7)",
+			overrides: map[string]string{"types": `		"types": ["*"],`},
+			want:      nil,
+		},
+		{
+			// Full TS7-native tsconfig (no downlevelIteration, bundler, types: ["*"],
+			// omitted strict and allowSyntheticDefaultImports).
+			name: "minimal TS7 config",
+			overrides: map[string]string{
+				"allowSyntheticDefaultImports": "",
+				"downlevelIteration":           "",
+				"moduleResolution":             `		"moduleResolution": "bundler",`,
+				"strict":                       "",
+				"types":                        `		"types": ["*"],`,
+			},
+			want: nil,
+		},
+		{
 			name: "rootDir missing",
 			// rootDirs may stand in for rootDir; both absent errors.
 			overrides: map[string]string{"rootDir": ""},
@@ -234,11 +270,11 @@ func TestValidateCompilerOptions(t *testing.T) {
 			name: "all violations in upstream order",
 			overrides: map[string]string{
 				"noLib":                        "",
-				"strict":                       "",
+				"strict":                       `		"strict": false,`,
 				"module":                       "",
 				"moduleDetection":              "",
-				"moduleResolution":             "",
-				"allowSyntheticDefaultImports": "",
+				"moduleResolution":             `		"moduleResolution": "node16",`,
+				"allowSyntheticDefaultImports": `		"allowSyntheticDefaultImports": false,`,
 				"typeRoots":                    "",
 				"types":                        `		"types": ["services"],`,
 				"rootDir":                      "",
@@ -250,7 +286,7 @@ func TestValidateCompilerOptions(t *testing.T) {
 				`"strict" must be true`,
 				`"module" must be commonjs`,
 				`"moduleDetection" must be "force"`,
-				`"moduleResolution" must be "Node"`,
+				`"moduleResolution" must be "Node" or "bundler"`,
 				`"allowSyntheticDefaultImports" must be true`,
 				`"typeRoots" must contain {rbxts}`,
 				"\"types\" services were not found. Make sure the path is relative to `typeRoots`",

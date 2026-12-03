@@ -814,7 +814,7 @@ func validateCompilerOptions(options *core.CompilerOptions, projectPath string, 
 	if options.NoLib != core.TSTrue {
 		errs = append(errs, `"noLib" must be true`)
 	}
-	if options.Strict != core.TSTrue {
+	if options.Strict == core.TSFalse {
 		errs = append(errs, `"strict" must be true`)
 	}
 	// L45-47: the target check is commented out upstream — not enforced.
@@ -824,14 +824,18 @@ func validateCompilerOptions(options *core.CompilerOptions, projectPath string, 
 	if options.ModuleDetection != core.ModuleDetectionKindForce {
 		errs = append(errs, `"moduleDetection" must be "force"`)
 	}
-	// L57-59: raw value (sanitizer rewrites it; see rawEnforcedOptions).
-	// "node" and "node10" are the two spellings TS5 parses to Node10 —
-	// tsconfig enum values are matched case-insensitively (the same set
-	// SanitizeTSConfig rewrites).
-	if !raw.hasModuleResolution || !isNode10ModuleResolutionText(raw.moduleResolution) {
-		errs = append(errs, `"moduleResolution" must be "Node"`)
+	// L57-59: raw value (sanitizer rewrites "Node"/"node10" to "bundler" for
+	// tsgo; see rawEnforcedOptions). TS5/rbxtsc projects write "Node"/"node10",
+	// while TS7+ projects cannot use node10 (removed in TS7) and write
+	// "bundler" or omit moduleResolution (defaulting to bundler for commonjs).
+	if raw.hasModuleResolution {
+		if !isValidModuleResolutionText(raw.moduleResolution) {
+			errs = append(errs, `"moduleResolution" must be "Node" or "bundler"`)
+		}
+	} else if options.ModuleResolution != core.ModuleResolutionKindUnknown && options.ModuleResolution != core.ModuleResolutionKindBundler {
+		errs = append(errs, `"moduleResolution" must be "Node" or "bundler"`)
 	}
-	if options.AllowSyntheticDefaultImports != core.TSTrue {
+	if options.AllowSyntheticDefaultImports == core.TSFalse {
 		errs = append(errs, `"allowSyntheticDefaultImports" must be true`)
 	}
 
@@ -855,6 +859,12 @@ func validateCompilerOptions(options *core.CompilerOptions, projectPath string, 
 		typeRoots = []string{"node_modules/@rbxts"}
 	}
 	for _, typesLocation := range raw.types {
+		// TS7+ projects must write `"types": ["*"]` to keep auto-including
+		// @rbxts/* packages under typeRoots; "*" is a built-in wildcard, not a
+		// literal path on disk.
+		if typesLocation == "*" {
+			continue
+		}
 		found := false
 		for _, typeRoot := range typeRoots {
 			typesPath := resolveAgainst(resolveAgainst(filepath.FromSlash(projectPath), filepath.FromSlash(typeRoot)), filepath.FromSlash(typesLocation))
@@ -902,12 +912,12 @@ func validateCompilerOptions(options *core.CompilerOptions, projectPath string, 
 	return sb.String()
 }
 
-// isNode10ModuleResolutionText reports whether a raw tsconfig moduleResolution
-// value parses to TS5's ModuleResolutionKind.Node10 — the value upstream's
-// ENFORCED_OPTIONS requires.
-func isNode10ModuleResolutionText(value string) bool {
+// isValidModuleResolutionText reports whether a raw tsconfig moduleResolution
+// value is compatible with rotor: TS5/rbxtsc's "node"/"node10" (rewritten to
+// "bundler" by SanitizeTSConfig) or TS7+'s "bundler".
+func isValidModuleResolutionText(value string) bool {
 	switch strings.ToLower(value) {
-	case "node", "node10":
+	case "node", "node10", "bundler":
 		return true
 	}
 	return false

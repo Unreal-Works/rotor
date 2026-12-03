@@ -237,3 +237,39 @@ func TestRunDoctorNodeModulesMissingFails(t *testing.T) {
 		t.Fatalf("no node_modules check in %+v", checks)
 	}
 }
+
+func TestDoctorTypeScriptCheckTS7(t *testing.T) {
+	t.Run("TS 7 without @typescript/typescript6 fails with hint", func(t *testing.T) {
+		nm := t.TempDir()
+		writeTestFile(t, filepath.Join(nm, "typescript", "package.json"), `{"version":"7.0.2"}`)
+		got := doctorTypeScriptCheck(nm)
+		if got.status != doctorFail {
+			t.Fatalf("status = %v, want fail (%+v)", got.status, got)
+		}
+		if !strings.Contains(got.hint, "@typescript/typescript6") {
+			t.Errorf("hint = %q, want mention of @typescript/typescript6", got.hint)
+		}
+	})
+
+	t.Run("TS 7 with @typescript/typescript6 passes", func(t *testing.T) {
+		nm := t.TempDir()
+		writeTestFile(t, filepath.Join(nm, "typescript", "package.json"), `{"version":"7.0.2"}`)
+		writeTestFile(t, filepath.Join(nm, "@typescript", "typescript6", "package.json"), `{"version":"6.0.2"}`)
+		got := doctorTypeScriptCheck(nm)
+		if got.status != doctorOK {
+			t.Fatalf("status = %v, want ok (%+v)", got.status, got)
+		}
+		if !strings.Contains(got.detail, "@typescript/typescript6") {
+			t.Errorf("detail = %q, want mention of @typescript/typescript6", got.detail)
+		}
+	})
+
+	t.Run("TS 5.5 passes", func(t *testing.T) {
+		nm := t.TempDir()
+		writeTestFile(t, filepath.Join(nm, "typescript", "package.json"), `{"version":"5.5.3"}`)
+		got := doctorTypeScriptCheck(nm)
+		if got.status != doctorOK || got.detail != "v5.5.3" {
+			t.Fatalf("got %+v, want ok v5.5.3", got)
+		}
+	})
+}

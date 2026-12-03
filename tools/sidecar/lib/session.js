@@ -53,6 +53,46 @@ function normalizePath(fileName) {
   return path.normalize(path.resolve(fileName));
 }
 
+function normalizeOptionsForTypeScriptVersion(ts, options) {
+  const major = parseInt(String(ts.version ?? "").split(".")[0], 10);
+  if (!Number.isFinite(major)) {
+    return options;
+  }
+  const normalized = { ...options };
+  if (major < 6) {
+    // TS 5.x rejects moduleResolution="bundler" with module="commonjs" and
+    // treats types=["*"] as a literal missing package name, whereas TS 7+
+    // configs require them. Normalize in-memory so plugins running on TS 5.x
+    // work cleanly against TS 7+ tsconfigs.
+    if (
+      normalized.module === ts.ModuleKind.CommonJS &&
+      normalized.moduleResolution === ts.ModuleResolutionKind.Bundler
+    ) {
+      normalized.moduleResolution = ts.ModuleResolutionKind.Node10;
+    }
+    if (Array.isArray(normalized.types) && normalized.types.includes("*")) {
+      const filtered = normalized.types.filter((entry) => entry !== "*");
+      normalized.types = filtered.length > 0 ? filtered : undefined;
+    }
+    if (normalized.allowSyntheticDefaultImports === undefined) {
+      normalized.allowSyntheticDefaultImports = true;
+    }
+    if (normalized.strict === undefined) {
+      normalized.strict = true;
+    }
+  } else if (major >= 6) {
+    // TS 6.x changed default `types` to [] and errors on legacy TS 5 options
+    // unless ignoreDeprecations="6.0" is set.
+    if (normalized.types === undefined) {
+      normalized.types = ["*"];
+    }
+    if (normalized.ignoreDeprecations === undefined) {
+      normalized.ignoreDeprecations = "6.0";
+    }
+  }
+  return normalized;
+}
+
 class SidecarProjectSession {
   constructor(ts, projectDir, tsConfigPath) {
     this.ts = ts;
@@ -140,6 +180,8 @@ class SidecarProjectSession {
         diagnostics: [createProtocolDiagnostic("error", "config-parse", `Failed to parse ${this.tsConfigPath}`)],
       };
     }
+
+    parsed.options = normalizeOptionsForTypeScriptVersion(this.ts, parsed.options);
 
     for (const fileName of parsed.fileNames) {
       this.rememberFile(fileName);
@@ -320,6 +362,14 @@ class SidecarServer {
       try {
         ts = this.loadTypeScript(request.projectDir);
       } catch (error) {
+        if (error && error.code === "ROTOR_TS_UNSUPPORTED_VERSION") {
+          return {
+            diagnostics: [
+              createProtocolDiagnostic("error", "typescript-unsupported-version", error.message),
+            ],
+            transformed: [],
+          };
+        }
         return {
           diagnostics: [
             createProtocolDiagnostic(

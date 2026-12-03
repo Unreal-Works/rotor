@@ -231,3 +231,87 @@ test("resolveTypeScript falls back to the sidecar's own typescript", () => {
   const resolved = sidecar.resolveTypeScript(emptyProjectDir);
   assert.equal(typeof resolved.transformNodes, "function");
 });
+
+test("resolveTypeScript falls back from TS 7+ stub to @typescript/typescript6", () => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "rotor-sidecar-ts7-compat-"));
+  const ts7Dir = path.join(projectDir, "node_modules", "typescript");
+  const ts6Dir = path.join(projectDir, "node_modules", "@typescript", "typescript6");
+  fs.mkdirSync(ts7Dir, { recursive: true });
+  fs.mkdirSync(ts6Dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(ts7Dir, "package.json"),
+    JSON.stringify({ name: "typescript", version: "7.0.2", main: "index.js" }),
+  );
+  fs.writeFileSync(path.join(ts7Dir, "index.js"), 'module.exports = { version: "7.0.2", versionMajorMinor: "7.0" };\n');
+  fs.writeFileSync(
+    path.join(ts6Dir, "package.json"),
+    JSON.stringify({ name: "@typescript/typescript6", version: "6.0.2", main: "index.js" }),
+  );
+  fs.writeFileSync(
+    path.join(ts6Dir, "index.js"),
+    "module.exports = { __rotorTs6: true, createLanguageService() {}, createDocumentRegistry() {}, getParsedCommandLineOfConfigFile() {} };\n",
+  );
+
+  try {
+    const resolved = sidecar.resolveTypeScript(projectDir);
+    assert.equal(resolved.__rotorTs6, true);
+    // Bare require("typescript") inside plugins must share the redirected fallback.
+    assert.equal(require("typescript").__rotorTs6, true);
+  } finally {
+    // Clear the redirect for subsequent tests.
+    sidecar.resolveTypeScript(os.tmpdir());
+  }
+});
+
+test("SidecarServer reports typescript-unsupported-version for TS 7+ without JS compiler API", () => {
+  const server = new sidecar.SidecarServer(() => {
+    const err = new Error("typescript 7.0.2 has no JS compiler API");
+    err.code = "ROTOR_TS_UNSUPPORTED_VERSION";
+    throw err;
+  });
+  const response = server.handleRequest({
+    protocol: 1,
+    projectDir: "/tmp/ts7-project",
+    tsConfigPath: "/tmp/ts7-project/tsconfig.json",
+    compileFileNames: [],
+    changedFiles: [],
+  });
+  assert.equal(response.diagnostics.length, 1);
+  assert.equal(response.diagnostics[0].code, "typescript-unsupported-version");
+  assert.match(response.diagnostics[0].message, /7\.0\.2/);
+});
+
+test("SidecarProjectSession normalizes TS 7 tsconfig options for TS 5.x", () => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "rotor-sidecar-ts7-cfg-"));
+  fs.mkdirSync(path.join(projectDir, "src"), { recursive: true });
+  const mainFile = path.join(projectDir, "src", "main.ts");
+  fs.writeFileSync(mainFile, "export const value = 1;\n");
+  const tsConfigPath = path.join(projectDir, "tsconfig.json");
+  fs.writeFileSync(
+    tsConfigPath,
+    JSON.stringify({
+      compilerOptions: {
+        module: "commonjs",
+        moduleResolution: "bundler",
+        noLib: true,
+        moduleDetection: "force",
+        types: ["*"],
+        rootDir: "src",
+        outDir: "out",
+      },
+      include: ["src"],
+    }),
+  );
+
+  const session = new sidecar.SidecarProjectSession(ts, projectDir, tsConfigPath);
+  const response = session.handleRequest({
+    protocol: 1,
+    projectDir,
+    tsConfigPath,
+    compileFileNames: [mainFile],
+    changedFiles: [],
+  });
+  assert.deepEqual(response.diagnostics, []);
+  const program = session.service.getProgram();
+  assert.deepEqual(program.getOptionsDiagnostics(), []);
+});

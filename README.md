@@ -5,8 +5,8 @@
 <p align="center"><em>TypeScript in, Roblox out — at native speed.</em></p>
 
 <p align="center">
-  <a href="https://github.com/uproot/rotor/releases/latest"><img src="https://img.shields.io/github/v/release/uproot/rotor" alt="latest release"></a>
-  <a href="https://github.com/uproot/rotor/actions/workflows/ci.yml"><img src="https://github.com/uproot/rotor/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="https://github.com/Unreal-Works/rotor/releases/latest"><img src="https://img.shields.io/github/v/release/Unreal-Works/rotor" alt="latest release"></a>
+  <a href="https://github.com/Unreal-Works/rotor/actions/workflows/ci.yml"><img src="https://github.com/Unreal-Works/rotor/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
 </p>
 
@@ -65,7 +65,7 @@ rotor deploy apply -e prod   # publish places, settings, badges — only what dr
 One typed TOML config drives the cloud tools. `rotor init` writes it with a `#:schema` directive that points at the schema **hosted in this repo** (served via raw GitHub), so taplo / Even Better TOML give validation + autocomplete with no per-project `rotor.schema.json` to generate or commit. Need a local copy for offline editing? `rotor schema > rotor.schema.json`. (Upgrading from a 1.x `rotor.config.ts`? Run `rotor migrate`.)
 
 ```toml
-#:schema https://raw.githubusercontent.com/uproot/rotor/master/rotor.schema.json
+#:schema https://raw.githubusercontent.com/Unreal-Works/rotor/master/rotor.schema.json
 
 [assets]
 mode = "macro"                  # "module" (assets.luau) | "macro" ($asset transformer)
@@ -103,24 +103,24 @@ Full config shape, every command flag, and all the macros: [docs.md](docs.md).
 
 ## Install
 
-Grab a binary from [GitHub Releases](https://github.com/uproot/rotor/releases), or use a toolchain manager:
+Grab a binary from [GitHub Releases](https://github.com/Unreal-Works/rotor/releases), or use a toolchain manager:
 
 ```sh
 # mise
-mise use -g github:uproot/rotor@2.0.0
+mise use -g github:Unreal-Works/rotor@2.0.0
 
 # rokit
-rokit add uproot/rotor@2.0.0
+rokit add Unreal-Works/rotor@2.0.0
 ```
 
 ```toml
 # aftman.toml
 [tools]
-rotor = "uproot/rotor@2.0.0"
+rotor = "Unreal-Works/rotor@2.0.0"
 
 # foreman.toml
 [tools]
-rotor = { github = "uproot/rotor", version = "2.0.0" }
+rotor = { github = "Unreal-Works/rotor", version = "2.0.0" }
 ```
 
 ### Install via npm / bun
@@ -134,14 +134,14 @@ pnpm add -D @rotor-rbx/rotor
 yarn add -D @rotor-rbx/rotor
 ```
 
-Installing straight from GitHub works too: `bun add -d github:uproot/rotor` (npm/pnpm/yarn equivalents likewise).
+Installing straight from GitHub works too: `bun add -d github:Unreal-Works/rotor` (npm/pnpm/yarn equivalents likewise).
 
 > **bun note:** bun skips postinstall scripts by default. Either add `"trustedDependencies": ["@rotor-rbx/rotor"]` to your project's `package.json` (then `bun install`), or do nothing — the `rotor` shim downloads the binary on first run. pnpm similarly asks you to approve build scripts (`pnpm approve-builds`), with the same first-run fallback.
 
 Or build from source (Go 1.25+):
 
 ```sh
-git clone https://github.com/uproot/rotor && cd rotor
+git clone https://github.com/Unreal-Works/rotor && cd rotor
 go build ./cmd/rotor
 ```
 

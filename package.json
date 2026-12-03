@@ -1,5 +1,5 @@
 {
-  "name": "@rotor-rbx/rotor",
+  "name": "@antivivi/rotor",
   "version": "2.3.0",
   "publishConfig": {
     "access": "public",
@@ -9,11 +9,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/uproot/rotor.git"
+    "url": "git+https://github.com/Unreal-Works/rotor.git"
   },
-  "homepage": "https://github.com/uproot/rotor#readme",
+  "homepage": "https://github.com/Unreal-Works/rotor#readme",
   "bugs": {
-    "url": "https://github.com/uproot/rotor/issues"
+    "url": "https://github.com/Unreal-Works/rotor/issues"
   },
   "keywords": [
     "roblox",

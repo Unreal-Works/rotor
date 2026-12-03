@@ -5,7 +5,7 @@
 Requires **Go 1.25+**:
 
 ```powershell
-git clone https://github.com/uproot/rotor && cd rotor
+git clone https://github.com/Unreal-Works/rotor && cd rotor
 go build ./cmd/rotor
 ```
 

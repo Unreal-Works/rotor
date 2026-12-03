@@ -51,7 +51,7 @@ checksum:
 
 release:
   github:
-    owner: uproot
+    owner: Unreal-Works
     name: rotor
   prerelease: auto
 
